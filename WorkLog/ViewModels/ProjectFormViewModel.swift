@@ -12,12 +12,16 @@ final class ProjectFormViewModel {
     var tagsText: String = ""
     var descriptionText: String = ""
     var status: ProjectStatus = .active
+    var identifiers: ProjectIdentifiers
     var errorMessage: String?
 
     private(set) var editingProject: Project?
+    private(set) var didPersistProject = false
 
     private let repository: ProjectRepositoryProtocol
     private let validationService: ValidationServiceProtocol
+    private var savedIdentifiers: ProjectIdentifiers
+    private let saveIdentifiers: (ProjectIdentifiers, UUID) throws -> Void
 
     var isEditing: Bool { editingProject != nil }
     var canChangeCurrency: Bool { editingProject?.canChangeCurrency ?? true }
@@ -31,11 +35,16 @@ final class ProjectFormViewModel {
 
     init(
         repository: ProjectRepositoryProtocol,
-        validationService: ValidationServiceProtocol = ValidationService(),
-        editing project: Project? = nil
+        validationService: ValidationServiceProtocol? = nil,
+        editing project: Project? = nil,
+        identifiers: ProjectIdentifiers = ProjectIdentifiers(),
+        saveIdentifiers: @escaping (ProjectIdentifiers, UUID) throws -> Void
     ) {
         self.repository = repository
-        self.validationService = validationService
+        self.validationService = validationService ?? ValidationService()
+        self.identifiers = identifiers
+        self.savedIdentifiers = identifiers
+        self.saveIdentifiers = saveIdentifiers
         if let project {
             populate(from: project)
         }
@@ -55,11 +64,14 @@ final class ProjectFormViewModel {
 
     @discardableResult
     func save() -> Bool {
+        didPersistProject = false
+        errorMessage = nil
         let normalizedRateText = dailyRateText.replacingOccurrences(of: ",", with: ".")
         let rate = Decimal(string: normalizedRateText) ?? 0
 
         do {
             try validationService.validateProjectFields(name: name, client: client, dailyRate: rate)
+            let links = try identifiers.validated()
 
             let isDuplicate = try repository.isDuplicate(
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -92,6 +104,18 @@ final class ProjectFormViewModel {
                     status: status
                 )
                 try repository.insert(project)
+                // Se o armazenamento local falhar, a nova tentativa reutiliza o mesmo projeto.
+                editingProject = project
+            }
+            didPersistProject = true
+            if let project = editingProject, links != savedIdentifiers {
+                do {
+                    try saveIdentifiers(links, project.id)
+                    savedIdentifiers = links
+                } catch {
+                    errorMessage = "Projeto salvo. Não foi possível salvar os vínculos neste Mac. \(error.localizedDescription)"
+                    return false
+                }
             }
             return true
         } catch {

@@ -18,6 +18,7 @@ struct WorkLogApp: App {
     init() {
         let dependencies = DependencyContainer(modelContext: persistenceController.mainContext)
         self.dependencies = dependencies
+        guard !PersistenceController.isTestHost else { return }
         appDelegate.storageMigrationNotice = persistenceController.migrationNotice
         let notchViewModel = NotchPanelViewModel(
             timerService: dependencies.timerService,
@@ -36,8 +37,12 @@ struct WorkLogApp: App {
         }
         appDelegate.onDidFinishLaunching = { [dependencies, ptax] in
             dependencies.displayModeManager.refresh()
+            dependencies.activityMonitor.start()
             dependencies.folderSyncService.start()
             ptax.start()
+        }
+        appDelegate.onWillTerminate = { [dependencies] in
+            dependencies.activityMonitor.stop()
         }
     }
 

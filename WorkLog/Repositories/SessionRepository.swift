@@ -14,17 +14,29 @@ protocol SessionRepositoryProtocol {
     func insert(_ session: Session) throws
     func update(_ session: Session) throws
     func delete(_ session: Session) throws
+    @discardableResult func saveReconciliation(preserving session: Session?, _ changes: () throws -> Session) throws -> Session
+}
+
+extension SessionRepositoryProtocol {
+    @discardableResult
+    func saveReconciliation(_ changes: () throws -> Session) throws -> Session {
+        try saveReconciliation(preserving: nil, changes)
+    }
 }
 
 @MainActor
 @Observable
 final class SessionRepository: SessionRepositoryProtocol {
     private let modelContext: ModelContext
+    private let save: @MainActor (ModelContext) throws -> Void
     private(set) var dataRevision = 0
 
-    init(modelContext: ModelContext) {
+    init(modelContext: ModelContext, save: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() }) {
         self.modelContext = modelContext
+        self.save = save
     }
+
+    func notifyImport() { dataRevision += 1 }
 
     func fetchAll(for project: Project?) throws -> [Session] {
         let descriptor: FetchDescriptor<Session>
@@ -75,20 +87,50 @@ final class SessionRepository: SessionRepositoryProtocol {
 
     func insert(_ session: Session) throws {
         modelContext.insert(session)
-        try modelContext.save()
+        try save(modelContext)
         dataRevision += 1
     }
 
     func update(_ session: Session) throws {
         session.updatedAt = .now
-        try modelContext.save()
+        try save(modelContext)
         dataRevision += 1
     }
 
     func delete(_ session: Session) throws {
         modelContext.delete(session)
-        try modelContext.save()
+        try save(modelContext)
         dataRevision += 1
+    }
+
+    /// Fecha ou recorta a origem e grava o destino juntos. A própria criação de uma
+    /// sessão pode alterar a relação inversa do projeto, por isso ocorre no bloco.
+    @discardableResult
+    func saveReconciliation(preserving session: Session?, _ changes: () throws -> Session) throws -> Session {
+        // A pausa pode incluir edições do próprio ciclo aberto. Se a gravação
+        // falhar, recupere também o que o usuário ainda não havia salvado.
+        var pending: (payload: SessionSyncPayload, project: Project?)?
+        if modelContext.hasChanges {
+            guard let session, modelContext.deletedModelsArray.isEmpty, modelContext.insertedModelsArray.isEmpty,
+                  modelContext.changedModelsArray.count == 1,
+                  modelContext.changedModelsArray.first as? Session === session else {
+                throw ActivityReconciliationError.pendingChanges
+            }
+            pending = (SessionSyncPayload(session), session.project)
+        }
+        do {
+            let destination = try changes()
+            if destination.modelContext == nil { modelContext.insert(destination) }
+            try save(modelContext)
+            dataRevision += 1
+            return destination
+        } catch {
+            modelContext.rollback()
+            if let pending, let session {
+                _ = pending.payload.materialize(existing: session, project: pending.project)
+            }
+            throw error
+        }
     }
 }
 

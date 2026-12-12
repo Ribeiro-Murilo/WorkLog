@@ -3,7 +3,17 @@ import SwiftData
 
 @MainActor
 final class PersistenceController {
-    static let shared = PersistenceController()
+    // O processo hospedeiro da suíte não deve restaurar uma sessão real nem iniciar a coleta.
+    static let isTestHost: Bool = {
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        return environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+        #else
+        return false
+        #endif
+    }()
+    static let shared = PersistenceController(inMemory: isTestHost)
 
     let container: ModelContainer
     let migrationNotice: StorageMigrationNotice?

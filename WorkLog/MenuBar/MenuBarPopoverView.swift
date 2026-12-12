@@ -26,6 +26,7 @@ struct MenuBarPopoverView: View {
         .onChange(of: dependencies.folderSyncService.dataRevision) {
             menuBarViewModel?.reload()
         }
+        .onChange(of: dependencies.sessionRepository.dataRevision) { menuBarViewModel?.reload() }
     }
 
     private var header: some View {
@@ -33,6 +34,16 @@ struct MenuBarPopoverView: View {
             AppLogoView(size: 20)
             Text("WorkLog")
                 .font(.system(size: 13, weight: .semibold))
+            let monitor = dependencies.activityMonitor
+            if monitor.mode != .disabled {
+                Spacer()
+                if monitor.isPaused {
+                    Button("Retomar monitoramento") { monitor.resume() }
+                        .controlSize(.small)
+                } else {
+                    ActivityPauseMenu(monitor: monitor).fixedSize().controlSize(.small)
+                }
+            }
         }
     }
 

@@ -14,6 +14,9 @@ struct SettingsRootView: View {
             generalTab
                 .tabItem { Label("Geral", systemImage: "gearshape") }
 
+            ActivitySettingsView()
+                .tabItem { Label("Atividades", systemImage: "chart.bar.xaxis") }
+
             shortcutsTab
                 .tabItem { Label("Atalhos", systemImage: "keyboard") }
 
@@ -32,7 +35,7 @@ struct SettingsRootView: View {
             aboutTab
                 .tabItem { Label("Sobre", systemImage: "info.circle") }
         }
-        .frame(width: 580, height: 360)
+        .frame(width: 680, height: 510)
         .alert(
             "Erro",
             isPresented: Binding(get: { backupErrorMessage != nil }, set: { if !$0 { backupErrorMessage = nil } })

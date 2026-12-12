@@ -42,6 +42,7 @@ private final class NotchPanel: NSPanel {
 final class NotchWindowController: NSObject, NSWindowDelegate {
     private(set) var isExpanded = false
     var isPinned = false
+    var hasSuggestion = false
 
     /// Tamanho da área expandida, ancorada no topo-centro do notch.
     private(set) var expandedSize = CGSize(width: NotchPanelMetrics.expandedWidth, height: 280)
@@ -207,7 +208,8 @@ final class NotchWindowController: NSObject, NSWindowDelegate {
         let isEditing = panel.isKeyWindow && panel.firstResponder is NSTextView
         let shouldExpand = NotchHoverPolicy.shouldExpand(
             isExpanded: isExpanded, isPinned: isPinned, isEditing: isEditing,
-            containsExpanded: expanded.contains(mouse), containsCollapsed: collapsed.contains(mouse)
+            containsExpanded: expanded.contains(mouse), containsCollapsed: collapsed.contains(mouse),
+            hasSuggestion: hasSuggestion
         )
 
         logDiagnosticState(

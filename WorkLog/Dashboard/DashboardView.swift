@@ -16,6 +16,8 @@ struct DashboardView: View {
                 DashboardHomeView()
             case .projects:
                 ProjectListView()
+            case .activities:
+                ActivityDashboardView()
             case .reports:
                 ReportsView()
             case .billing:

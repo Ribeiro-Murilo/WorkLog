@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var onDidFinishLaunching: (() -> Void)?
+    var onWillTerminate: (() -> Void)?
     var storageMigrationNotice: StorageMigrationNotice?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -10,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let storageMigrationNotice {
             showStorageMigrationNotice(storageMigrationNotice)
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        onWillTerminate?()
     }
 
     func showStorageMigrationNotice(_ notice: StorageMigrationNotice) {

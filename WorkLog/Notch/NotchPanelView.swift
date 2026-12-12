@@ -11,6 +11,14 @@ struct NotchPanelView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        if let alert = dependencies.activityMonitor.suggestion, !searchFocused {
+            NotchSuggestionView(alert: alert, monitor: dependencies.activityMonitor, timer: dependencies.timerService)
+        } else {
+            mainControls
+        }
+    }
+
+    private var mainControls: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             rule
@@ -47,6 +55,7 @@ struct NotchPanelView: View {
             }
         }
         .onChange(of: dependencies.folderSyncService.dataRevision) { viewModel.reload() }
+        .onChange(of: dependencies.sessionRepository.dataRevision) { viewModel.reload() }
         .onChange(of: viewModel.isRunning) { viewModel.reload() }
     }
 
@@ -197,6 +206,12 @@ struct NotchPanelView: View {
             .help("Configurações")
             .accessibilityLabel("Configurações")
             Menu {
+                let monitor = dependencies.activityMonitor
+                if monitor.isPaused {
+                    Button("Retomar monitoramento") { monitor.resume() }
+                } else if monitor.mode != .disabled {
+                    ActivityPauseMenu(monitor: monitor)
+                }
                 Button("Sair do WorkLog", systemImage: "power") { NSApp.terminate(nil) }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 26, height: 26)

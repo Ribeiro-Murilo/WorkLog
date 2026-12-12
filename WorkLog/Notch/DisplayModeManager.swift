@@ -12,6 +12,9 @@ final class DisplayModeManager {
 
     private let settingsRepository: SettingsRepositoryProtocol
     private let timerService: TimerServiceProtocol
+    private let activityMonitor: ActivityMonitorService
+    @ObservationIgnored private var suggestionPanel: ActivitySuggestionPanel?
+    @ObservationIgnored private var watchesSuggestions = false
     private let notchController = NotchWindowController()
     @ObservationIgnored private var lifecycleObserver: NotchLifecycleObserver?
     @ObservationIgnored private var screenRecovery: NotchScreenRecovery?
@@ -24,9 +27,11 @@ final class DisplayModeManager {
         notchController.isPinned = pinned
     }
 
-    init(settingsRepository: SettingsRepositoryProtocol, timerService: TimerServiceProtocol) {
+    init(settingsRepository: SettingsRepositoryProtocol, timerService: TimerServiceProtocol,
+         activityMonitor: ActivityMonitorService) {
         self.settingsRepository = settingsRepository
         self.timerService = timerService
+        self.activityMonitor = activityMonitor
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screenParametersChanged),
@@ -91,6 +96,29 @@ final class DisplayModeManager {
                 notchController.present(on: screen)
             }
         }
+        if !watchesSuggestions {
+            watchesSuggestions = true
+            observeSuggestions()
+        } else { showSuggestion(activityMonitor.suggestion) }
+    }
+
+    private func observeSuggestions() {
+        let suggestion = withObservationTracking {
+            activityMonitor.suggestion
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeSuggestions() }
+        }
+        showSuggestion(suggestion)
+    }
+
+    private func showSuggestion(_ suggestion: ActivitySuggestion?) {
+        notchController.hasSuggestion = !isMenuBarVisible && suggestion != nil
+        suggestionPanel?.orderOut(nil)
+        suggestionPanel = nil
+        guard isMenuBarVisible, let suggestion else { return }
+        let view = NotchSuggestionView(alert: suggestion, monitor: activityMonitor, timer: timerService)
+        suggestionPanel = ActivitySuggestionPanel(content: view)
+        suggestionPanel?.orderFrontRegardless()
     }
 
     @objc private func screenParametersChanged() {
@@ -104,7 +132,7 @@ final class DisplayModeManager {
         withObservationTracking {
             _ = timerService.isRunning
         } onChange: { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.updateTimerBadgeWidth()
                 self.observeTimerRunning()

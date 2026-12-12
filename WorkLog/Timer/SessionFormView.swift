@@ -135,7 +135,7 @@ struct SessionPeriodFields: View {
 
 /// O DatePicker SwiftUI no macOS não oferece segundos. O controle AppKit mantém
 /// datas completas e precisão de segundos, inclusive em ciclos curtos.
-private struct CycleDateField: View {
+struct CycleDateField: View {
     let title: String
     @Binding var selection: Date
 

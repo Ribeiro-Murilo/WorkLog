@@ -23,6 +23,7 @@ final class BillingViewModel {
 
     private(set) var availableClients: [String] = []
     private var lineItemsByCurrency: [ProjectCurrency: [InvoiceLineItem]] = [:]
+    private var previewInterval: DateInterval?
     private(set) var invoices: [Invoice] = []
     var errorMessage: String?
 
@@ -55,6 +56,18 @@ final class BillingViewModel {
         lineItemsByCurrency[selectedCurrency] ?? []
     }
 
+    struct InvoicePreview: Equatable {
+        let client: String
+        let interval: DateInterval
+        let currency: ProjectCurrency
+        let items: [InvoiceLineItem]
+    }
+
+    var invoicePreview: InvoicePreview? {
+        guard let client = selectedClient, let interval = previewInterval else { return nil }
+        return InvoicePreview(client: client, interval: interval, currency: selectedCurrency, items: previewLineItems)
+    }
+
     var previewTotalDuration: TimeInterval {
         previewLineItems.reduce(0) { $0 + $1.durationSeconds }
     }
@@ -80,6 +93,7 @@ final class BillingViewModel {
     }
 
     func generatePreview() {
+        previewInterval = nil
         guard let client = selectedClient else {
             lineItemsByCurrency = [:]
             return
@@ -95,6 +109,7 @@ final class BillingViewModel {
             if lineItemsByCurrency[selectedCurrency] == nil, let first = availableCurrencies.first {
                 selectedCurrency = first
             }
+            previewInterval = interval
         } catch {
             lineItemsByCurrency = [:]
             errorMessage = error.localizedDescription
@@ -130,11 +145,25 @@ final class BillingViewModel {
     }
 
     func generateInvoice() {
-        guard let client = selectedClient, !previewLineItems.isEmpty else { return }
+        generateInvoice(confirming: invoicePreview)
+    }
+
+    func generateInvoice(confirming displayed: InvoicePreview?) {
+        guard let displayed, !displayed.items.isEmpty else { return }
+        // Uma troca no notch pode fechar outro ciclo enquanto a prévia está aberta.
+        // Revalidar também tarifas, moeda e período antes de reservar o número da fatura.
+        errorMessage = nil
+        generatePreview()
+        guard let current = invoicePreview else { return }
+        guard current == displayed else {
+            errorMessage = "A prévia mudou. Confira os valores atualizados antes de gerar a fatura novamente."
+            return
+        }
+        let client = current.client
+        let interval = current.interval
         do {
-            let interval = period.dateInterval(customStart: customStart, customEnd: customEnd)
             guard try !invoiceRepository.hasOverlap(
-                client: client, start: interval.start, end: interval.end, excluding: nil, currency: selectedCurrency
+                client: client, start: interval.start, end: interval.end, excluding: nil, currency: current.currency
             ) else {
                 errorMessage = "Já existe uma fatura para \(client) em \(selectedCurrency.rawValue) com período sobreposto a este."
                 return
@@ -145,8 +174,8 @@ final class BillingViewModel {
                 client: client,
                 periodStart: interval.start,
                 periodEnd: interval.end,
-                lineItems: previewLineItems,
-                currency: selectedCurrency,
+                lineItems: current.items,
+                currency: current.currency,
                 notes: notes
             )
             try invoiceRepository.insert(invoice)

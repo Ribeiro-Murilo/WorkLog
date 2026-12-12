@@ -5,6 +5,88 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct BackupServiceTests {
+    @Test(arguments: [true, false])
+    func importRejectsTwoRunningTimersInArchiveOrMergedWithLocalData(_ bothInArchive: Bool) throws {
+        let context = try makeSyncRecordContext()
+        let project = Project(name: "Local", client: "Acme", dailyRate: 100, category: .work)
+        let running = Session(project: project, date: .now, startTime: .now, category: .work)
+        context.insert(project)
+        context.insert(running)
+        try context.save()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var imports = 0
+        let service = BackupService(modelContext: context) { imports += 1 }
+        try service.exportBackup(to: url)
+        var archive = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var projects = try #require(archive["projects"] as? [[String: Any]])
+        projects[0]["name"] = "Não aplicar"
+        archive["projects"] = projects
+        let sessions = try #require(archive["sessions"] as? [[String: Any]])
+        var other = sessions[0]
+        other["id"] = UUID().uuidString
+        archive["sessions"] = bothInArchive ? sessions + [other] : [other]
+        try JSONSerialization.data(withJSONObject: archive).write(to: url)
+
+        #expect(throws: (any Error).self) { try service.importBackup(from: url) }
+        #expect(try context.fetch(FetchDescriptor<Session>()).map(\.id) == [running.id])
+        #expect(project.name == "Local")
+        #expect(running.status == .running)
+        #expect(!context.hasChanges)
+        #expect(imports == 0)
+    }
+
+    @Test func successfulMergeNotifiesOnlyAfterSavingAndRefreshesTheActiveTimer() throws {
+        let context = try makeSyncRecordContext()
+        let projects = ProjectRepository(modelContext: context)
+        let sessions = SessionRepository(modelContext: context)
+        let timer = TimerService(sessionRepository: sessions, projectRepository: projects,
+                                 idleDetectionService: IdleDetectionService(idleThresholdMinutes: 10))
+        let first = Project(name: "Primeiro", client: "Acme", dailyRate: 100, category: .work)
+        let second = Project(name: "Segundo", client: "Acme", dailyRate: 100, category: .work)
+        try projects.insert(first)
+        try projects.insert(second)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let stopped = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: stopped)
+        }
+        var imports = 0
+        let service = BackupService(modelContext: context) {
+            #expect(!context.hasChanges)
+            imports += 1
+            timer.refreshAfterImport()
+            sessions.notifyImport()
+        }
+        try timer.start(project: first)
+        let original = try #require(timer.activeSession)
+        try timer.start(project: second)
+        let replacement = try #require(timer.activeSession)
+        try service.exportBackup(to: url)
+        try timer.stop()
+        try service.exportBackup(to: stopped)
+        try timer.resume(project: first)
+        #expect(timer.activeSession?.id == original.id)
+        #expect(imports == 0)
+        let revision = sessions.dataRevision
+
+        // O arquivo substitui o timer local por uma pausa e ativa o outro no mesmo merge.
+        try service.importBackup(from: url)
+        #expect(imports == 1)
+        #expect(sessions.dataRevision == revision + 1)
+        #expect(timer.activeSession?.id == replacement.id)
+        #expect(timer.activeProject?.id == second.id)
+        #expect(try sessions.fetchAll(for: nil).filter { $0.status == .running }.count == 1)
+        try service.importBackup(from: stopped)
+        #expect(imports == 2)
+        #expect(sessions.dataRevision == revision + 2)
+        #expect(timer.activeSession == nil)
+        #expect(timer.activeProject == nil)
+        #expect(timer.elapsed == 0)
+        #expect(try sessions.fetchActiveSession() == nil)
+    }
+
     @Test func exportWritesVersionThreeWithExplicitBaseCurrencies() throws {
         let context = try makeSyncRecordContext()
         context.insert(Project(name: "Local", client: "Acme", dailyRate: 100, category: .work))
