@@ -49,6 +49,11 @@ struct ProjectFormView: View {
                             .frame(minHeight: 100)
                     }
 
+                    ProjectIdentifiersEditor(identifiers: Binding(
+                        get: { viewModel.identifiers },
+                        set: { viewModel.identifiers = $0 }
+                    ))
+
                     if let errorMessage = viewModel.errorMessage {
                         Text(errorMessage)
                             .foregroundStyle(.red)
@@ -57,24 +62,31 @@ struct ProjectFormView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(project == nil ? "Novo Projeto" : "Editar Projeto")
+            .navigationTitle((viewModel?.isEditing ?? (project != nil)) ? "Editar Projeto" : "Novo Projeto")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancelar") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Salvar") {
-                        if viewModel?.save() == true {
-                            onSaved?()
-                            dismiss()
-                        }
+                        guard let viewModel else { return }
+                        let complete = viewModel.save()
+                        if viewModel.didPersistProject { onSaved?() }
+                        if complete { dismiss() }
                     }
                 }
             }
-            .frame(minWidth: 420, minHeight: 420)
+            .frame(minWidth: 460, minHeight: 500)
             .task {
                 if viewModel == nil {
-                    viewModel = ProjectFormViewModel(repository: dependencies.projectRepository, editing: project)
+                    let monitor = dependencies.activityMonitor
+                    viewModel = ProjectFormViewModel(
+                        repository: dependencies.projectRepository,
+                        editing: project,
+                        identifiers: project.map { monitor.identifiers(for: $0.id) } ?? ProjectIdentifiers()
+                    ) { links, projectID in
+                        try monitor.setIdentifiers(links, for: projectID)
+                    }
                 }
             }
         }

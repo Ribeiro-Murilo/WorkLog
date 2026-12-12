@@ -16,10 +16,16 @@ private struct WorkLogBackupArchive: Codable {
 private enum BackupArchiveError: LocalizedError {
     case unsupportedVersion
     case invalidArchive
+    case multipleRunningSessions
+    case pendingChanges
     var errorDescription: String? {
         switch self {
         case .unsupportedVersion: return "Este backup foi criado por uma versão mais recente do WorkLog."
         case .invalidArchive: return "O arquivo de backup contém registros inválidos ou repetidos."
+        case .multipleRunningSessions:
+            return "A importação deixaria mais de um cronômetro em execução. Confira a sessão atual e o backup antes de tentar novamente."
+        case .pendingChanges:
+            return "Salve as alterações pendentes antes de importar um backup."
         }
     }
 }
@@ -33,8 +39,12 @@ protocol BackupServiceProtocol {
 @MainActor
 final class BackupService: BackupServiceProtocol {
     private let modelContext: ModelContext
+    private let onImport: (@MainActor () -> Void)?
 
-    init(modelContext: ModelContext) { self.modelContext = modelContext }
+    init(modelContext: ModelContext, onImport: (@MainActor () -> Void)? = nil) {
+        self.modelContext = modelContext
+        self.onImport = onImport
+    }
 
     func exportBackup(to url: URL) throws {
         let archive = WorkLogBackupArchive(
@@ -56,6 +66,16 @@ final class BackupService: BackupServiceProtocol {
     func importBackup(from url: URL) throws {
         // Fully decode and validate before touching the context.
         let archive = try decodeArchive(Data(contentsOf: url))
+        guard !modelContext.hasChanges else { throw BackupArchiveError.pendingChanges }
+        // Uma sessão importada substitui a de mesmo UUID. Valide o resultado
+        // antes de alterar os modelos que o cronômetro e as telas já exibem.
+        let importedIDs = Set(archive.sessions.map(\.id))
+        let retainedTimers = try modelContext.fetch(FetchDescriptor<Session>()).filter {
+            $0.status == .running && !importedIDs.contains($0.id)
+        }.count
+        guard retainedTimers + archive.sessions.filter({ $0.status == .running }).count <= 1 else {
+            throw BackupArchiveError.multipleRunningSessions
+        }
         let store = SwiftDataSyncRecordStore(modelContext: modelContext)
         do {
             var changes: [SyncRecordChange] = []
@@ -92,6 +112,7 @@ final class BackupService: BackupServiceProtocol {
             try store.raiseInvoiceCounter(to: max(previousMaximum, archive.settings.map(\.lastInvoiceNumber).max() ?? 0))
             try modelContext.save()
         } catch { modelContext.rollback(); throw error }
+        onImport?()
     }
 
     private func decodeArchive(_ data: Data) throws -> WorkLogBackupArchive {

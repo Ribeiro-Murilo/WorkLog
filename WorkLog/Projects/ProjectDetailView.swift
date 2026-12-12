@@ -39,6 +39,7 @@ struct ProjectDetailView: View {
             }
         }
         .navigationTitle(project.name)
+        .onChange(of: dependencies.sessionRepository.dataRevision) { viewModel?.reload() }
         .onChange(of: dependencies.folderSyncService.dataRevision) { viewModel?.reload() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

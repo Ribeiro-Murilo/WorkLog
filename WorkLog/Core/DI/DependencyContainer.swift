@@ -23,6 +23,7 @@ final class DependencyContainer {
     let updateService: UpdateServiceProtocol
     let displayModeManager: DisplayModeManager
     let folderSyncService: FolderSyncService
+    let activityMonitor: ActivityMonitorService
 
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
@@ -48,21 +49,35 @@ final class DependencyContainer {
 
         self.validationService = validationService
         self.idleDetectionService = idleDetectionService
-        self.timerService = TimerService(
+        let timerService = TimerService(
             sessionRepository: sessionRepository,
             projectRepository: projectRepository,
             validationService: validationService,
             idleDetectionService: idleDetectionService
         )
+        self.timerService = timerService
+        let folderSyncService = FolderSyncService(recordStore: SwiftDataSyncRecordStore(modelContext: modelContext))
+        self.folderSyncService = folderSyncService
+        let inMemory = modelContext.container.configurations.allSatisfy(\.isStoredInMemoryOnly)
+        let activityMonitor = ActivityMonitorService(
+            directory: inMemory ? nil : ActivityRepository.localDirectory,
+            timer: timerService, projects: projectRepository, sessions: sessionRepository,
+            syncRevision: { folderSyncService.dataRevision }
+        )
+        self.activityMonitor = activityMonitor
         self.exportService = ExportService()
         self.launchAtLoginService = LaunchAtLoginService()
         self.shortcutsService = ShortcutsService(repository: shortcutBindingRepository)
-        self.backupService = BackupService(modelContext: modelContext)
-        self.folderSyncService = FolderSyncService(recordStore: SwiftDataSyncRecordStore(modelContext: modelContext))
+        self.backupService = BackupService(modelContext: modelContext) {
+            timerService.refreshAfterImport()
+            sessionRepository.notifyImport()
+            activityMonitor.assistant.invalidate(clearDismissals: true)
+        }
         self.updateService = UpdateService()
         self.displayModeManager = DisplayModeManager(
             settingsRepository: settingsRepository,
-            timerService: self.timerService
+            timerService: self.timerService,
+            activityMonitor: self.activityMonitor
         )
     }
 

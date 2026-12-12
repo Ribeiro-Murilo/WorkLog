@@ -23,14 +23,17 @@ struct BillingView: View {
         }
         .navigationTitle("Faturamento")
         .alert(
-            "Erro",
-            isPresented: Binding(get: { exportErrorMessage != nil }, set: { if !$0 { exportErrorMessage = nil } })
+            "Faturamento",
+            isPresented: Binding(get: { exportErrorMessage != nil || viewModel?.errorMessage != nil }, set: {
+                if !$0 { exportErrorMessage = nil; viewModel?.errorMessage = nil }
+            })
         ) {
             Button("OK", role: .cancel) { exportErrorMessage = nil }
         } message: {
-            Text(exportErrorMessage ?? "")
+            Text(exportErrorMessage ?? viewModel?.errorMessage ?? "")
         }
         .task { setup() }
+        .onChange(of: dependencies.sessionRepository.dataRevision) { viewModel?.generatePreview() }
         .onChange(of: dependencies.folderSyncService.dataRevision) {
             viewModel?.loadClients()
             viewModel?.loadInvoices()
@@ -127,8 +130,9 @@ struct BillingView: View {
                 TextField("Observações (opcional)", text: Binding(get: { viewModel.notes }, set: { viewModel.notes = $0 }))
                     .frame(maxWidth: 240)
 
+                let displayed = viewModel.invoicePreview
                 Button("Gerar fatura") {
-                    viewModel.generateInvoice()
+                    viewModel.generateInvoice(confirming: displayed)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(viewModel.previewLineItems.isEmpty || viewModel.periodOverlapsExistingInvoice)

@@ -2,9 +2,17 @@
 
 Aplicativo nativo para macOS, de uso pessoal, para controle de tempo em projetos e demandas através de um cronômetro integrado à Menu Bar / Notch. Para colegas em Windows, há também a versão desktop dedicada em [`desktop-windows/`](desktop-windows/README.md).
 
+## Atividades no macOS 0.4.0
+
+Em **Atividades → Configurar monitoramento**, escolha **Observador** para ver estatísticas ou **Assistente** para também receber sugestões no notch ou junto à barra de menu. Clique em **Aplicar**. A coleta vem desativada e funciona mesmo com o cronômetro parado.
+
+Para identificar projetos, habilite **Identificar a janela em foco**, autorize a Acessibilidade e adicione vínculos em **Editar Projeto → Identificação automática**. Em **Atividades → Revisar**, confira períodos sem registro e transfira intervalos apontados no projeto errado. Toda alteração exige confirmação.
+
+O [guia de Atividades](docs/atividades-macos.md) explica os sinais disponíveis, as regras de privacidade e a correção de tempo.
+
 ## Tecnologias
 
-Swift, SwiftUI, SwiftData, MenuBarExtra, Observation, Async/Await. AppKit e Carbon são usados apenas onde não há substituto em SwiftUI (recorte de tecla global, detecção de inatividade, exportação em PDF/Excel).
+Swift, SwiftUI, SwiftData, Swift Charts, MenuBarExtra, Observation e Async/Await. A integração com o macOS usa AppKit, Accessibility, Core Graphics, Core Audio e Carbon.
 
 ## Arquitetura
 
@@ -25,6 +33,7 @@ Toda dependência é resolvida por um único `DependencyContainer` (`Core/DI`), 
 
 ```
 WorkLog/
+  Activities/     Coleta local, regras de identificação, sugestões e painel de atividades
   App/            WorkLogApp (entry point), ContentView
   Core/
     DI/           DependencyContainer, EnvironmentKey
@@ -49,7 +58,7 @@ WorkLogUITests/   Testes de interface (XCTest/XCUITest)
 
 ## Fluxo do aplicativo
 
-1. `WorkLogApp` cria o `PersistenceController` (ModelContainer único) e o `DependencyContainer`.
+1. `WorkLogApp` cria o `PersistenceController` do banco principal e o `DependencyContainer`. O histórico opcional de atividades tem um banco local separado.
 2. Três `Scene`s são declaradas: `WindowGroup(id: "dashboard")`, `MenuBarExtra` (estilo `.window`, aparência de popover) e `Settings`.
 3. O app roda como agente de UI (`LSUIElement = YES`): sem ícone no Dock, residente apenas na Menu Bar.
 4. Todas as telas recebem o mesmo `DependencyContainer` via `.environment(\.dependencies, ...)`, garantindo uma única fonte de verdade para repositórios e serviços.
@@ -64,7 +73,8 @@ Regras de negócio centralizadas em `TimerService`:
 - `resume()` só continua a última sessão global quando ela está pausada e não há timer em execução. A retomada pelo detalhe do projeto exige que o último intervalo daquele projeto esteja pausado e o projeto não esteja arquivado. A validação consulta o estado persistido; sessões concluídas não são retomadas. Continuar cria um novo intervalo a partir de agora, sem contabilizar a pausa.
 - `stop()` fecha a sessão atual com status `.completed`.
 - `addManualSession(...)` valida (via `ValidationService`) e verifica sobreposição de horário (via `SessionRepository.hasOverlap`) antes de inserir. No formulário manual, conflitos mostram projeto e intervalo, considerando todos os projetos. Uma sugestão oferece o horário livre mais próximo no mesmo dia, preservando a duração (em empate, prefere o posterior). O botão “Usar horário sugerido” apenas ajusta o formulário; Salvar revalida os horários. Quando não cabe no dia, o formulário informa a ausência de horário livre.
-- Pausas automáticas: `IdleDetectionService` observa `NSWorkspace` (sono do sistema, tela bloqueada) e faz polling do tempo de inatividade via `CGEventSource`; ao disparar, chama `TimerService.pause()`.
+- A coleta de atividades para durante bloqueio, repouso e inatividade. O Assistente exige confirmação para pausar o cronômetro de trabalho.
+- `switchProject` e `reassign` validam o ciclo e a disponibilidade do destino. `SessionRepository.saveReconciliation` grava a origem e o destino juntos e desfaz a operação se a gravação falhar.
 
 ## Fluxo do Menu Bar
 
@@ -73,8 +83,8 @@ Regras de negócio centralizadas em `TimerService`:
 
 ## Fluxo de Persistência
 
-- `PersistenceController` define o `Schema` único (`Project`, `Session`, `AppSettings`, `ShortcutBinding`) e cria o `ModelContainer` (disco, `isStoredInMemoryOnly: false`).
-- Toda escrita passa por um `Repository`, que chama `modelContext.save()` imediatamente após a mutação — não há estado temporário não persistido.
+- `PersistenceController` mantém o banco principal de projetos, sessões, faturas e configurações.
+- `ActivityRepository` usa outro `ModelContainer`, sem CloudKit. Intervalos, vínculos e regras locais ficam fora do backup JSON e da sincronização entre Macs. As sessões que o usuário confirma seguem as regras normais do banco principal.
 - Consultas usam `#Predicate`/`FetchDescriptor` do SwiftData. **Atenção:** comparar um enum (`SessionStatus`/`ProjectStatus`) diretamente dentro de `#Predicate` provocou uma falha em tempo de execução nesta toolchain (Xcode 26 SDK); nesse caso específico (`SessionRepository.fetchActiveSession`) a filtragem é feita em memória após um fetch simples.
 
 ## Decisões arquiteturais
@@ -88,7 +98,7 @@ Regras de negócio centralizadas em `TimerService`:
 
 ## Testes
 
-- `WorkLogTests` (Swift Testing): regras de negócio do `TimerService` (timer único, auto-pausa, validação/sobreposição de sessão manual), `ValidationService`, `ProjectRepository`, `SessionRepository`, `ExportService` (CSV/Excel/PDF). 25 testes, todos passando.
+- `WorkLogTests` usa Swift Testing e cobre cronômetro, períodos, relatórios, faturamento, backup, sincronização e atividades. Os testes de coleta usam eventos e dados sintéticos. O processo de testes em Debug usa o banco principal em memória e não inicia o monitoramento do Mac.
 - `WorkLogUITests` (XCTest/XCUITest): smoke test de lançamento do app. **Limitação conhecida:** a execução de UI Tests neste ambiente falha por incompatibilidade de Team ID de assinatura entre o app principal e o runner de testes gerado automaticamente pelo Xcode — uma limitação de ambiente local (sem Apple Developer Team configurado), não do código. Ao abrir o projeto em um Mac com uma conta de desenvolvedor configurada no Xcode, isso é resolvido automaticamente pelo "Automatically manage signing".
 
 ## Como executar
